@@ -7,12 +7,14 @@ import {
   WardrobeItem,
   WishlistItem,
 } from '../../database/entities';
+import { StylistModule } from '../stylist/stylist.module';
 import { ShopController } from './shop.controller';
 import { ShopService } from './shop.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([WardrobeItem, Wardrobe, ShoppingItem, WishlistItem]),
+    StylistModule,
   ],
   controllers: [ShopController],
   providers: [ShopService],

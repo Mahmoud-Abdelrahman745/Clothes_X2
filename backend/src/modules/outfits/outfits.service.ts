@@ -8,8 +8,9 @@ import { In, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { aiEngine, memoryStore } from '../../common/legacy/legacy-modules';
-import { readStyleProfile } from '../../common/legacy/legacy-style';
+import { readStoredStyleProfile } from '../../common/legacy/legacy-style';
 import { LegacyItem } from '../../common/legacy/legacy.types';
+import { filterGenderCompatible } from '../../gender';
 import {
   Outfit,
   OutfitItem,
@@ -80,7 +81,12 @@ export class OutfitsService {
     await this.styleProfileRepo.save(row);
   }
 
-  recommended(userId: string, query: Record<string, unknown>) {
+  private async userStyleProfile(userId: string) {
+    const row = await this.styleProfileRepo.findOne({ where: { userId } });
+    return readStoredStyleProfile((row as any)?.dimensions ?? {});
+  }
+
+  async recommended(userId: string, query: Record<string, unknown>) {
     const occasion = String(query.occasion ?? 'casual');
     const tempC = Number(query.tempC ?? 24);
     const count = Number(query.count ?? 3);
@@ -88,25 +94,26 @@ export class OutfitsService {
       tempC,
       condition: tempC >= 26 ? 'sunny' : 'partly cloudy',
     };
-    return this.userWardrobeIds(userId).then((itemIds) => {
-      if (itemIds.length === 0) return Promise.resolve([]);
-      return this.itemRepo.find({ where: { id: In(itemIds) } });
-    }).then((items) => {
-          const outfits = aiEngine.generateOutfits(items, {
-            occasion,
-            weather,
-            styleProfile: readStyleProfile(null),
-            count,
-          });
-          return {
-            outfits: applyFreshnessRotation(
-              outfits,
-              new Map(items.map((item) => [item.id, item])),
-            ),
-            weather,
-            occasion,
-          };
-        });
+    const itemIds = await this.userWardrobeIds(userId);
+    if (!itemIds.length) return [];
+    const [items, styleProfile] = await Promise.all([
+      this.itemRepo.find({ where: { id: In(itemIds) } }),
+      this.userStyleProfile(userId),
+    ]);
+    const outfits = aiEngine.generateOutfits(items, {
+      occasion,
+      weather,
+      styleProfile,
+      count,
+    });
+    return {
+      outfits: applyFreshnessRotation(
+        outfits,
+        new Map(items.map((item) => [item.id, item])),
+      ),
+      weather,
+      occasion,
+    };
   }
 
   async list(userId: string, query: Record<string, unknown>) {
@@ -167,6 +174,14 @@ export class OutfitsService {
       throw new BadRequestException('None of those items are in your wardrobe.');
     }
 
+    const styleProfile = await this.userStyleProfile(userId);
+    const compatible = filterGenderCompatible(items, styleProfile.gender);
+    if (compatible.length !== items.length) {
+      throw new BadRequestException(
+        'Outfit contains items incompatible with your gender profile.',
+      );
+    }
+
     // Saving the same set twice returns the existing outfit instead of a copy.
     const key = items.map((i) => i.id).sort().join('|');
     const mine = await this.outfitRepo.find({
@@ -193,7 +208,7 @@ export class OutfitsService {
       {
         occasion: b.occasion || 'casual',
         weather: { tempC: 24 },
-        styleProfile: readStyleProfile(null),
+        styleProfile,
       },
     );
 

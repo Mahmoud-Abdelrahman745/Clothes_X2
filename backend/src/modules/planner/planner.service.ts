@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { aiEngine } from '../../common/legacy/legacy-modules';
-import { readStyleProfile } from '../../common/legacy/legacy-style';
+import { StylistContextService } from '../stylist/services/context.service';
 import {
   CalendarEvent,
   EventSchedule,
@@ -37,6 +37,7 @@ export function toLegacyItem(item: WardrobeItem) {
     season: item.season ?? 'All Season',
     formality: item.formality ?? 'Casual',
     pattern: item.pattern ?? 'Plain',
+    gender: item.gender ?? null,
     brand: item.brand?.name ?? '',
     timesWorn: item.timesWorn ?? 0,
     archived: item.status === 'archived',
@@ -60,6 +61,7 @@ export class PlannerService {
     @InjectRepository(Outfit)
     private readonly outfitRepo: Repository<Outfit>,
     private readonly stylist: StylistService,
+    private readonly contextService: StylistContextService,
   ) {}
 
   private async userWardrobeLegacyItems(userId: string) {
@@ -109,8 +111,9 @@ export class PlannerService {
     return { ok: true };
   }
 
-  async week() {
+  async week(userId: string) {
     const plans = await this.planRepo.find({
+      where: { userId },
       order: { createdAt: 'ASC' },
     });
     const ordered = plans.sort(
@@ -127,17 +130,16 @@ export class PlannerService {
     const generated = aiEngine.generateOutfits(items, {
       occasion,
       weather,
-      styleProfile: readStyleProfile(null),
+      styleProfile: await this.contextService.styleProfile(userId),
       count: 7,
     });
-
-    await this.planRepo.query('DELETE FROM weekly_plans');
 
     const days = WEEKDAYS.map(
       (weekday, index): Partial<WeeklyPlan> => {
         const pick = generated[index % Math.max(1, generated.length)];
         return {
           id: uuidv4(),
+          userId,
           weekday,
           date: null,
           occasion: OCCASIONS[index],
@@ -148,11 +150,17 @@ export class PlannerService {
         };
       },
     );
-    await this.planRepo.save(days);
 
-    const saved = await this.planRepo.find({
-      order: { createdAt: 'ASC' },
+    const saved = await this.planRepo.manager.transaction(async (manager) => {
+      const plans = manager.getRepository(WeeklyPlan);
+      await plans.delete({ userId });
+      await plans.save(days);
+      return plans.find({
+        where: { userId },
+        order: { createdAt: 'ASC' },
+      });
     });
+
     const ordered = saved.sort(
       (a, b) =>
         WEEKDAYS.indexOf(a.weekday) - WEEKDAYS.indexOf(b.weekday),
@@ -162,6 +170,9 @@ export class PlannerService {
 
   async packingList(userId: string, body: Record<string, any>) {
     const items = await this.userWardrobeLegacyItems(userId);
-    return aiEngine.packingList(items, body || {});
+    return aiEngine.packingList(items, {
+      ...(body || {}),
+      styleProfile: await this.contextService.styleProfile(userId),
+    });
   }
 }

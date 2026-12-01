@@ -341,13 +341,14 @@ async function seedPlanner(manager: EntityManager, report: SeedReport): Promise<
   }
 
   const plan = manager.getRepository(WeeklyPlan);
-  if ((await plan.count()) > 0) {
+  if ((await plan.count({ where: { userId: DEMO_USER_ID } })) > 0) {
     mark(report, 'skipped', 'weeklyPlan');
     return;
   }
   for (const day of DEMO_WEEKLY_PLAN) {
     await plan.save(
       plan.create({
+        userId: DEMO_USER_ID,
         weekday: day.weekday,
         date: day.date,
         occasion: day.occasion,

@@ -2,22 +2,39 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
+import { User } from './identity.entity';
+
 /**
- * Weekly plan — globally regenerated 7-day outfit plan.
+ * Weekly plan — a user-owned, regenerated 7-day outfit plan.
  *
- * Source JSON `weeklyPlan` has no userId and is regenerated on each
- * POST /planner/weekly. Stored as a dedicated table (not a JSON blob)
- * so individual days can be queried and replaced atomically.
+ * Every row belongs to exactly one user through `userId`. POST
+ * /planner/weekly replaces that user's 7 rows in a single transaction
+ * (DELETE + INSERT). Stored as a dedicated table (not a JSON blob) so
+ * individual days can be queried and replaced atomically.
  *
- * POST replaces all 7 rows in a single transaction (DELETE + INSERT).
+ * Deleting the owning user cascades to their weekly plan rows.
  */
 @Entity('weekly_plans')
 export class WeeklyPlan {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @Index('IDX_weekly_plans_userId')
+  @Column({ type: 'varchar', length: 36 })
+  userId: string;
+
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'userId',
+    foreignKeyConstraintName: 'FK_weekly_plans_userId',
+  })
+  user: User;
 
   @Column()
   weekday: string;
